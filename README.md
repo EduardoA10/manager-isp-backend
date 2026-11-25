@@ -1,153 +1,145 @@
-# ISP Manager - Backend API REST
+# ISP Manager — Backend API
 
-Sistema de gestión integral para Proveedores de Servicios de Internet (ISP). Permite administrar el catálogo de planes comerciales, el padrón de abonados, el monitoreo operativo y la mesa de ayuda técnica (tickets), junto con el control de acceso y roles de operadores.
-
-Proyecto desarrollado para la cátedra **Programación 4** — **Universidad Tecnológica Nacional - Facultad Regional Tucumán (UTN-FRT)**.
+API REST para la gestión integral de un Proveedor de Servicios de Internet (ISP), desarrollada con **NestJS**, **TypeScript**, **Prisma 7** y **PostgreSQL**. Permite administrar planes de internet, clientes, tickets de soporte técnico y usuarios del sistema con autenticación basada en **JWT** y contraseñas cifradas con **bcrypt**.
 
 ---
 
-## Equipo de Desarrollo
+## Tecnologías principales
 
-* **Eduardo Albarracín** — [@EduardoA10](https://github.com/EduardoA10)
-* **Alexis Lencina** — [@AlexisLencina-prog](https://github.com/AlexisLencina-prog)
-
----
-
-## Tecnologías Utilizadas
-
-* **Framework Backend:** NestJS v12 (Node.js + TypeScript)
-* **Resolución de Módulos:** CommonJS con tipado estricto
-* **Base de Datos:** PostgreSQL (Relacional)
-* **Gestión de Configuración:** `@nestjs/config` (Variables de entorno)
-* **Pruebas y Documentación de API:** Postman & Vitest
+- **Framework:** NestJS + TypeScript
+- **Base de datos:** PostgreSQL
+- **ORM y Migraciones:** Prisma 7 (`@prisma/client`, `@prisma/adapter-pg`, `pg`)
+- **Autenticación y Seguridad:** `@nestjs/jwt`, `bcrypt`
+- **Validación:** `class-validator`, `class-transformer` (`ValidationPipe` global y `ParseIntPipe`)
+- **Configuración:** `@nestjs/config` (variables de entorno en `.env`)
 
 ---
 
-## Arquitectura y Estructura de Carpetas
-
-El proyecto sigue una arquitectura modular orientada al dominio. En la raíz de `src/` reside únicamente el punto de entrada `main.ts`, mientras que el módulo raíz (`app`) y los recursos de negocio se organizan dentro de `src/modules/`:
+## Arquitectura del proyecto
 
 ```text
 manager-isp-backend/
 ├── database/
-│   ├── 01_init_schema_parte1.sql   # DDL y semillas de users y plans
-│   └── 02_init_schema_parte2.sql   # DDL y semillas de customers y tickets
-├── src/
-│   ├── main.ts                     # Punto de entrada y configuración del puerto
-│   └── modules/
-│       ├── app/                    # Módulo raíz (AppModule, AppController, AppService)
-│       ├── auth/                   # Autenticación (Login y Registro)
-│       ├── users/                  # Gestión de operadores y técnicos NOC
-│       ├── customers/              # Padrón de abonados del servicio
-│       ├── plans/                  # Catálogo comercial de conectividad
-│       └── tickets/                # Mesa de ayuda y reclamos técnicos
-├── test/                           # Pruebas End-to-End (E2E)
-├── .env                            # Variables de entorno locales (ignorado por Git)
-├── .gitignore
-├── nest-cli.json
-├── package.json
-└── tsconfig.json
+│   ├── 01_init_schema_parte1.sql
+│   └── 02_init_schema_parte2.sql
+├── prisma/
+│   ├── schema.prisma
+│   └── migrations/
+│       ├── 20261116214340_init/
+│       ├── 20261116214430_add_plan_description/
+│       └── 20261119012403_add_customer_phone/
+├── prisma7.config.ts
+└── src/
+    ├── main.ts
+    └── modules/
+        ├── app/          # Módulo raíz y configuración global
+        ├── prisma/       # PrismaModule (@Global), PrismaService y prisma-error.util.ts
+        ├── auth/         # Registro, login con JWT y password.util.ts (bcrypt)
+        ├── users/        # Consulta, actualización y baja de usuarios del sistema
+        ├── plans/        # CRUD de planes de internet
+        ├── customers/    # CRUD de clientes asociados a un plan
+        └── tickets/      # CRUD de tickets de soporte asociados a clientes y técnicos
 ```
-
-Cada recurso dentro de `src/modules/` contiene sus respectivas capas:
-* `dto/`: Objetos de transferencia de datos (`create-*.dto.ts` y `update-*.dto.ts`).
-* `entities/`: Representación de las entidades del dominio.
-* `*.controller.ts`: Definición de rutas y verbos HTTP (`GET`, `POST`, `PATCH`, `DELETE`).
-* `*.service.ts`: Lógica de negocio e interacción con la capa de datos.
-* `*.module.ts`: Encapsulamiento e inyección de dependencias, importados de forma centralizada en `AppModule`.
 
 ---
 
-## Diseño de la Base de Datos (PostgreSQL)
+## Modelo de datos (PostgreSQL + Prisma)
 
-El modelo relacional se compone de 4 tablas principales vinculadas mediante integridad referencial:
-
-```text
-[ plans ] 1 ────< N [ customers ] 1 ────< N [ tickets ] N >──── 1 [ users ]
-```
-
-### Entidades y Relaciones
-
-1. **`users`**: Almacena administradores, operadores y técnicos de guardia NOC (`id` PK, `email` UNIQUE, `role`).
-2. **`plans`**: Catálogo de velocidades de bajada/subida en Mbps y tarifas mensuales (`id` PK).
-3. **`customers`**: Abonados del ISP (`id` PK, `dni` UNIQUE, `ip_address` UNIQUE, `status`).
-   * **FK `plan_id` $\rightarrow$ `plans(id)`** (`ON DELETE RESTRICT`): Impide eliminar un plan si tiene clientes activos asociados.
-4. **`tickets`**: Reclamos técnicos de soporte (`id` PK, `category`, `priority`, `status`, `description`).
-   * **FK `customer_id` $\rightarrow$ `customers(id)`** (`ON DELETE CASCADE`): Elimina los tickets asociados si se da de baja definitiva al cliente.
-   * **FK `assigned_user_id` $\rightarrow$ `users(id)`** (`ON DELETE SET NULL`): Conserva el ticket sin técnico asignado si el operador es dado de baja.
+- **User (`users`):** Usuarios internos del sistema (administradores / técnicos). Email único y contraseña almacenada como hash de `bcrypt`.
+- **Plan (`plans`):** Planes de servicio con velocidades de bajada/subida, precio y descripción opcional.
+- **Customer (`customers`):** Clientes del ISP con DNI e IP únicos, estado, teléfono opcional y relación obligatoria con `Plan` (`plan_id`).
+- **Ticket (`tickets`):** Reclamos o incidencias asociadas a un `Customer` (`customer_id`) y opcionalmente a un técnico (`assigned_user_id`).
 
 ---
 
-## Instalación y Puesta en Marcha
+## Configuración e instalación
 
 ### 1. Clonar el repositorio e instalar dependencias
 
 ```bash
-git clone [https://github.com/EduardoA10/manager-isp-backend.git](https://github.com/EduardoA10/manager-isp-backend.git)
+git clone <url-del-repositorio>
 cd manager-isp-backend
 npm install
 ```
 
-### 2. Configurar Variables de Entorno
+### 2. Configurar variables de entorno
 
-Crear un archivo `.env` en la raíz del proyecto con las siguientes variables:
+Crear un archivo `.env` en la raíz del proyecto con la siguiente estructura:
 
 ```env
-PORT=4000
-DATABASE_URL=postgresql://usuario:password@localhost:5432/isp_manager_db
-API_BASE_URL=http://localhost:4000/
+PORT=3000
+DATABASE_URL="postgresql://USUARIO:PASSWORD@localhost:5432/isp_manager_db?schema=public"
+JWT_SECRET="clave_secreta_para_firmar_jwt"
 ```
 
-### 3. Inicializar la Base de Datos
-
-1. Crear una base de datos vacía en PostgreSQL (pgAdmin 4) llamada `isp_manager_db`.
-2. Ejecutar en el **Query Tool** los scripts de la carpeta `database/` en orden secuencial:
-   * Primero: `database/01_init_schema_parte1.sql` (crea `users` y `plans` + 5 registros semilla por tabla).
-   * Segundo: `database/02_init_schema_parte2.sql` (crea `customers` y `tickets` + 5 registros semilla por tabla).
-
-### 4. Ejecutar el Servidor
+### 3. Ejecutar migraciones y generar Prisma Client
 
 ```bash
-# Modo desarrollo (watch mode)
-npm run start:dev
-
-# Compilación para producción
-npm run build
-npm run start:prod
+npx prisma migrate dev --config prisma7.config.ts
+npx prisma generate --config prisma7.config.ts
 ```
 
-El servidor quedará escuchando en `http://localhost:4000`.
+### 4. Levantar el servidor en modo desarrollo
+
+```bash
+npm run start:dev
+```
+
+*(Opcional)* Para visualizar y editar los registros de PostgreSQL desde el navegador:
+
+```bash
+npx prisma studio --config prisma7.config.ts
+```
 
 ---
 
-## Endpoints Base (API REST)
+## Endpoints de la API
 
-Prefijos de rutas configurados en los controladores de cada recurso:
-
-| Módulo | Ruta Base | Métodos Soportados |
+### Auth (`/auth`)
+| Método | Ruta | Descripción |
 | :--- | :--- | :--- |
-| **Root** | `/` | `GET` (Health check) |
-| **Auth** | `/modules/auth` | `GET`, `POST`, `PATCH`, `DELETE` |
-| **Users** | `/modules/users` | `GET`, `POST`, `PATCH`, `DELETE` |
-| **Customers** | `/modules/customers` | `GET`, `POST`, `PATCH`, `DELETE` |
-| **Plans** | `/modules/plans` | `GET`, `POST`, `PATCH`, `DELETE` |
-| **Tickets** | `/modules/tickets` | `GET`, `POST`, `PATCH`, `DELETE` |
+| `POST` | `/auth/register` | Registra un nuevo usuario (email normalizado, validación de duplicados `409` y hash con `bcrypt`). |
+| `POST` | `/auth/login` | Valida credenciales (`401` si son incorrectas) y devuelve `access_token` (JWT) + datos seguros del usuario (`200 OK`). |
+
+### Users (`/users`)
+> El alta de usuarios está centralizada en `POST /auth/register` para garantizar el cifrado de contraseñas y evitar rutas duplicadas. Ningún endpoint expone el campo `password`.
+
+| Método | Ruta | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/users` | Lista todos los usuarios sin el campo `password`. |
+| `GET` | `/users/:id` | Obtiene un usuario por ID (`400` si el ID no es numérico, `404` si no existe). |
+| `PATCH` | `/users/:id` | Actualiza datos del usuario (si se modifica `password`, se vuelve a hashear con `bcrypt`). |
+| `DELETE` | `/users/:id` | Elimina un usuario existente. |
+
+### Plans (`/plans`)
+| Método | Ruta | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/plans` | Lista todos los planes disponibles. |
+| `GET` | `/plans/:id` | Obtiene un plan por ID. |
+| `POST` | `/plans` | Crea un nuevo plan. |
+| `PATCH` | `/plans/:id` | Actualiza parcialmente un plan. |
+| `DELETE` | `/plans/:id` | Elimina un plan. |
+
+### Customers (`/customers`)
+| Método | Ruta | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/customers` | Lista todos los clientes incluyendo su plan asignado. |
+| `GET` | `/customers/:id` | Obtiene un cliente por ID incluyendo su plan y tickets. |
+| `POST` | `/customers` | Crea un cliente validando la existencia de `plan_id`. |
+| `PATCH` | `/customers/:id` | Actualiza los datos de un cliente. |
+| `DELETE` | `/customers/:id` | Elimina un cliente. |
+
+### Tickets (`/tickets`)
+| Método | Ruta | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/tickets` | Lista todos los tickets con su cliente y técnico asignado (sin exponer `password`). |
+| `GET` | `/tickets/:id` | Obtiene un ticket por ID con sus relaciones. |
+| `POST` | `/tickets` | Crea un ticket validando `customer_id` y, si corresponde, `assigned_user_id`. |
+| `PATCH` | `/tickets/:id` | Actualiza un ticket. |
+| `DELETE` | `/tickets/:id` | Elimina un ticket. |
 
 ---
 
-## Estrategia de Ramas (Git Workflow)
+## Pruebas
 
-El repositorio mantiene protegidas las ramas principales y canaliza todo cambio mediante Pull Requests revisados entre pares:
-
-* **`main`**: Rama estable de producción / entregas cerradas.
-* **`dev`**: Rama principal de integración del desarrollo.
-* **`feature/nombre-funcionalidad`**: Desarrollo de nuevas características o módulos.
-* **`fix/nombre-correccion`**: Resolución de errores o bugs.
-* **`refactor/nombre-cambio`**: Mejoras estructurales y optimización de código sin alterar comportamiento.
-* **`docs/nombre-documentacion`**: Creación y actualización de documentación técnica.
-
----
-
-## Documentación y Pruebas con Postman
-
-El equipo cuenta con una colección compartida en Postman (`ISP MANAGER API - TP9`) configurada con la variable de entorno `{{baseUrl}}` apuntando a `http://localhost:4000` para validar las respuestas CRUD de cada módulo.
+Todos los endpoints (casos exitosos y validaciones de error `400`, `401`, `404` y `409`) fueron verificados mediante colección de **Postman** contra PostgreSQL local.
